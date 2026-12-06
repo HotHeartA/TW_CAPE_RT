@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台股 P/E &amp; CAPE 席勒本益比即時計算機</title>
+  <meta name="description" content="依據無前視雙重滯後法計算當下台股傳統本益比 (P/E)、10 年席勒本益比 (CAPE)、歷史百分位、2×2 估值象限與雙變數對數迴歸 10 年預期年化報酬。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Sticky Header -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">C</div>
+        <div class="brand-text">
+          <h1>台股 P/E &amp; CAPE 即時估值計算機</h1>
+          <p class="brand-sub">雙重滯後無前視法 × 歷史百分位 × 雙變數對數迴歸</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div id="syncStatusPill" class="status-pill status-idle" title="資料來源狀態">
+          <span class="status-dot"></span>
+          <span id="syncStatusText">載入基準資料中…</span>
+        </div>
+        <button id="btnSyncLive" class="btn btn-primary btn-sm" type="button" title="從證交所與主計總處同步最新指數、本益比與 CPI">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span>同步最新數據</span>
+        </button>
+        <button id="btnQrModal" class="btn btn-ghost btn-sm" type="button" title="顯示簡報分享 QR Code">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M20 14h1v7h-7v-1"/></svg>
+          <span class="hide-xs">簡報 QR</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Section 1: Input & Scenario Controls -->
+    <section class="card controls-card" aria-label="當下參數與情境模擬">
+      <div class="card-header">
+        <div>
+          <h2 class="section-title">當下市場參數輸入與情境模擬</h2>
+          <p class="section-desc">自動載入最新市場數據，或直接修改點位、拖曳拉桿進行壓力測試</p>
+        </div>
+        <div class="header-tools">
+          <label class="toggle-chip" title="開啟時，調整加權指數會依最新反推 EPS (1,914.74) 自動推算連動 P/E">
+            <input type="checkbox" id="chkLinkPe" checked />
+            <span>指數連動推算 P/E</span>
+          </label>
+          <button id="btnResetBaseline" class="btn btn-outline btn-xs" type="button">重設至最新值</button>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <!-- Input 1: TAIEX -->
+        <div class="control-box">
+          <div class="control-label-row">
+            <label for="inputTaiex">台灣加權指數 (TAIEX)</label>
+            <span id="taiexDeltaTag" class="delta-tag">基準 0.0%</span>
+          </div>
+          <div class="input-with-unit">
+            <input id="inputTaiex" type="number" step="10" min="5000" max="100000" value="40963.46" inputmode="decimal" />
+            <span class="unit">點</span>
+          </div>
+          <input id="sliderTaiex" class="range-slider" type="range" min="12000" max="65000" step="50" value="40963" aria-label="台灣加權指數拉桿" />
+          <div class="quick-pills" role="group" aria-label="快速漲跌幅模擬">
+            <button type="button" class="pill-btn" data-shock="-0.30">-30%</button>
+            <button type="button" class="pill-btn" data-shock="-0.20">-20%</button>
+            <button type="button" class="pill-btn" data-shock="-0.10">-10%</button>
+            <button type="button" class="pill-btn pill-active" data-shock="0">當下</button>
+            <button type="button" class="pill-btn" data-shock="0.10">+10%</button>
+            <button type="button" class="pill-btn" data-shock="0.20">+20%</button>
+          </div>
+        </div>
+
+        <!-- Input 2: P/E -->
+        <div class="control-box">
+          <div class="control-label-row">
+            <label for="inputPe">當下傳統本益比 (P/E)</label>
+            <span id="peSourceTag" class="hint-tag">歷史中位數 17.0x</span>
+          </div>
+          <div class="input-with-unit">
+            <input id="inputPe" type="number" step="0.1" min="5" max="80" value="21.39" inputmode="decimal" />
+            <span class="unit">倍</span>
+          </div>
+          <input id="sliderPe" class="range-slider" type="range" min="8" max="40" step="0.1" value="21.39" aria-label="傳統本益比拉桿" />
+          <div class="micro-note">
+            <span>反推當下近四季 EPS：<strong id="impliedEpsDisplay" class="mono">1,914.74</strong> 點</span>
+          </div>
+        </div>
+
+        <!-- Input 3: CPI -->
+        <div class="control-box">
+          <div class="control-label-row">
+            <label for="inputCpi">最新已知 CPI 物價指數</label>
+            <span id="cpiSourceTag" class="hint-tag">主計總處 雙重滯後</span>
+          </div>
+          <div class="input-with-unit">
+            <input id="inputCpi" type="number" step="0.01" min="70" max="200" value="112.90" inputmode="decimal" />
+            <span class="unit">基期</span>
+          </div>
+          <input id="sliderCpi" class="range-slider" type="range" min="90" max="140" step="0.1" value="112.90" aria-label="CPI 指數拉桿" />
+          <div class="micro-note">
+            <span>10 年實質均 EPS：<strong id="avgEps10yDisplay" class="mono">1,041.89</strong> 點</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: 4 Core KPI Cards -->
+    <section class="kpi-grid" aria-label="核心估值計算結果">
+      <!-- KPI 1: Traditional P/E -->
+      <article class="card kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">傳統本益比 (P/E)</span>
+          <span id="kpiPePrBadge" class="badge badge-neutral">PR --%</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpiPeValue" class="kpi-value mono">--</span>
+          <span class="kpi-unit">倍</span>
+        </div>
+        <div class="pr-bar-wrap">
+          <div class="pr-bar-track">
+            <div id="kpiPeBar" class="pr-bar-fill"></div>
+            <div class="pr-marker" style="left: 50%;" title="歷史中位數 P50 (17.01x)"></div>
+            <div class="pr-marker pr-marker-warn" style="left: 75%;" title="歷史警戒線 P75 (20.67x)"></div>
+          </div>
+          <div class="pr-scale" id="pePrScale">
+            <span>P0 (9.4x)</span>
+            <span>P50 (17.0x)</span>
+            <span>P75 (20.7x)</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- KPI 2: No-Lookahead 10Y CAPE -->
+      <article class="card kpi-card kpi-card-highlight">
+        <div class="kpi-top">
+          <span class="kpi-label">無前視 10Y CAPE</span>
+          <span id="kpiCapePrBadge" class="badge badge-danger">PR --%</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpiCapeValue" class="kpi-value mono">--</span>
+          <span class="kpi-unit">倍</span>
+          <span id="kpiCapeZ" class="kpi-sub-metric mono">Z: --</span>
+        </div>
+        <div class="pr-bar-wrap">
+          <div class="pr-bar-track">
+            <div id="kpiCapeBar" class="pr-bar-fill"></div>
+            <div class="pr-marker" style="left: 50%;" title="歷史中位數 P50 (21.09x)"></div>
+            <div class="pr-marker pr-marker-warn" style="left: 75%;" title="歷史警戒線 P75 (24.65x)"></div>
+          </div>
+          <div class="pr-scale" id="capePrScale">
+            <span>P0 (17.1x)</span>
+            <span>P50 (21.1x)</span>
+            <span>P75 (24.7x)</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- KPI 3: 10Y Expected Return (Bivariate Log Regression) -->
+      <article class="card kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">10 年預期年化報酬 ŷ</span>
+          <span class="badge badge-info" title="OLS R² = 0.498, RMSE = 2.38%, N = 70">R² = 0.498</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpiRetValue" class="kpi-value mono">--</span>
+          <span class="kpi-unit">% / 年</span>
+        </div>
+        <div id="kpiRetBand" class="kpi-footnote mono">參考區間 (±1 RMSE): --% ~ --%</div>
+        <div id="extrapolationAlert" class="extrap-alert hidden">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>超出樣本上限 (25.9x)，模型外插僅作風控方向參考</span>
+        </div>
+      </article>
+
+      <!-- KPI 4: 2x2 Quadrant & 5-Tier Signal -->
+      <article class="card kpi-card" id="signalCard">
+        <div class="kpi-top">
+          <span class="kpi-label">估值象限與動態燈號</span>
+          <span id="kpiAllocBadge" class="badge badge-neutral">股/債 --</span>
+        </div>
+        <div class="signal-main">
+          <span id="kpiSignalDot" class="signal-emoji" aria-hidden="true">🔴</span>
+          <div>
+            <div id="kpiSignalTitle" class="signal-title">--</div>
+            <div id="kpiQuadrantSub" class="signal-sub">2×2 象限：--</div>
+          </div>
+        </div>
+        <div id="kpiSignalAction" class="kpi-footnote">--</div>
+      </article>
+    </section>
+
+    <!-- Section 3: Interactive 2x2 Quadrant Scatter + Contour Chart -->
+    <section class="chart-layout">
+      <div class="card chart-card">
+        <div class="card-header">
+          <div>
+            <h2 class="section-title">雙指標 2×2 象限落點與 10 年預期報酬等高線</h2>
+            <p id="scatterSubtitle" class="section-desc">2011/01 – 2026/10 無前視全樣本 (N = 190 月)｜虛線為中位數切分 (P50) 與警戒線 (P75)</p>
+          </div>
+          <label class="toggle-chip">
+            <input type="checkbox" id="chkShowContours" checked />
+            <span>顯示 10Y 報酬等高線</span>
+          </label>
+        </div>
+
+        <div class="canvas-wrapper" id="scatterWrap">
+          <canvas id="quadrantCanvas"></canvas>
+          <div id="scatterTooltip" class="chart-tooltip hidden" role="tooltip"></div>
+        </div>
+
+        <div class="chart-legend">
+          <span class="legend-item"><i class="dot dot-current"></i>當下試算落點</span>
+          <span class="legend-item"><i class="dot dot-hist"></i><span id="legendHistLabel">歷史月度</span></span>
+          <span class="legend-item"><i class="dot dot-recent"></i><span id="legendRecentLabel">近 12 個月</span></span>
+          <span class="legend-item"><i class="band-sample"></i>中性基準區 (P50–P75)</span>
+          <span class="legend-item"><i class="line-sample line-contour"></i>10Y 預期年化報酬等高線</span>
+        </div>
+      </div>
+
+      <!-- Right Column: 2x2 OOS Table + 5-Tier Reference -->
+      <div class="side-stack">
+        <article class="card table-card">
+          <div class="card-header compact">
+            <div>
+              <h3 class="section-title">2×2 象限樣本外實證 (Expanding OOS)</h3>
+              <p class="section-desc">中位數無前視動態切分之歷史後續年化報酬</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="quadrantTable">
+              <thead>
+                <tr>
+                  <th>估值象限</th>
+                  <th class="num">後 1 年</th>
+                  <th class="num">後 3 年</th>
+                  <th class="num">後 10 年</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-quad="double_low">
+                  <td><span class="q-dot q-green"></span>雙低估 <small>(≤P50)</small></td>
+                  <td class="num pos">+18.4%</td>
+                  <td class="num pos"><strong>+15.2%</strong></td>
+                  <td class="num pos">+14.1%</td>
+                </tr>
+                <tr data-quad="turnaround">
+                  <td><span class="q-dot q-blue"></span>高PE留意 <small>(高PE低CAPE)</small></td>
+                  <td class="num pos"><strong>+30.2%</strong></td>
+                  <td class="num pos">+13.9%</td>
+                  <td class="num pos">+17.7%</td>
+                </tr>
+                <tr data-quad="cycle_peak">
+                  <td><span class="q-dot q-amber"></span>高CAPE留意 <small>(低PE高CAPE)</small></td>
+                  <td class="num neg"><strong>-2.4%</strong></td>
+                  <td class="num">+9.6%</td>
+                  <td class="num">+8.9%</td>
+                </tr>
+                <tr data-quad="double_high">
+                  <td><span class="q-dot q-red"></span>雙高估 <small>(&gt;P50)</small></td>
+                  <td class="num pos">+29.1%</td>
+                  <td class="num">+12.5%</td>
+                  <td class="num">+8.2%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card table-card">
+          <div class="card-header compact">
+            <div>
+              <h3 class="section-title">零前視動態五檔配置對照</h3>
+              <p class="section-desc">以基準 60/40 股債組合為核心的紀律配置</p>
+            </div>
+          </div>
+          <div class="tier-list" id="tierList">
+            <div class="tier-row" data-tier="green">
+              <span class="tier-badge t-green">🟢 雙低估</span>
+              <span class="tier-rule">P/E ≤ P50 且 CAPE ≤ P50</span>
+              <span class="tier-alloc mono">75/25</span>
+            </div>
+            <div class="tier-row" data-tier="blue">
+              <span class="tier-badge t-blue">🔵 高PE留意</span>
+              <span class="tier-rule">P/E &gt; P50 但 CAPE ≤ P50</span>
+              <span class="tier-alloc mono">65/35</span>
+            </div>
+            <div class="tier-row" data-tier="neutral">
+              <span class="tier-badge t-neutral">⚪ 中性基準</span>
+              <span class="tier-rule">P50 &lt; CAPE ≤ P75</span>
+              <span class="tier-alloc mono">60/40</span>
+            </div>
+            <div class="tier-row" data-tier="amber">
+              <span class="tier-badge t-amber">🟡 高CAPE留意</span>
+              <span class="tier-rule">P/E ≤ P75 且 CAPE &gt; P75</span>
+              <span class="tier-alloc mono">50/50</span>
+            </div>
+            <div class="tier-row" data-tier="red">
+              <span class="tier-badge t-red">🔴 雙高估風控</span>
+              <span class="tier-rule">P/E &gt; P75 且 CAPE &gt; P75</span>
+              <span class="tier-alloc mono">40/60</span>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 4: Tabbed History Chart & Step-by-Step Formula Breakdown -->
+    <section class="card tabs-card">
+      <div class="tabs-header">
+        <div class="tab-buttons" role="tablist">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="history">歷史走勢對照 (2011–2026)</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="formula">無前視計算公式透明拆解</button>
+        </div>
+      </div>
+
+      <div id="tab-history" class="tab-panel active">
+        <div class="canvas-wrapper history-wrap" id="historyWrap">
+          <canvas id="historyCanvas"></canvas>
+          <div id="historyTooltip" class="chart-tooltip hidden" role="tooltip"></div>
+        </div>
+        <div class="chart-legend">
+          <span class="legend-item"><i class="line-sample line-cape"></i>無前視 10Y CAPE</span>
+          <span class="legend-item"><i class="line-sample line-pe"></i>傳統本益比 (P/E)</span>
+          <span class="legend-item"><i class="band-sample"></i>中性基準區 (CAPE P50–P75)</span>
+          <span class="legend-item"><i class="line-sample line-now"></i>當下試算 CAPE 水位</span>
+        </div>
+      </div>
+
+      <div id="tab-formula" class="tab-panel">
+        <div class="formula-steps">
+          <div class="step-item">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <h4>當下已知公開輸入（消除發布時間差）</h4>
+              <p>加權指數 <code id="fTaiex">--</code> 點｜傳統本益比 <code id="fPe">--</code> 倍｜最新已知 CPI <code id="fCpi">--</code></p>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <h4>10 年（120 個月）實質平均 EPS（雙重滯後平減）</h4>
+              <p class="formula-eq mono" id="fAvgEpsEq">--</p>
+              <p class="step-note">將前 120 個月歷史反推 EPS 依最新已知 CPI 折算為同一購買力基準，平滑單年景氣循環極端值。</p>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <h4>無前視 10Y CAPE 席勒本益比</h4>
+              <p class="formula-eq mono" id="fCapeEq">--</p>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-num">4</div>
+            <div class="step-body">
+              <h4>雙變數對數複迴歸：10 年預期年化報酬（N = 70, R² = 0.498, VIF = 1.01）</h4>
+              <p class="formula-eq mono" id="fRegEq">--</p>
+              <p class="step-note">標準化權重 β* 近 1:1（ln(CAPE) = −0.518, ln(P/E) = −0.543），結合長短期估值互補修正單一指標盲點。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <p id="footerDataInfo"><strong>資料來源：</strong>臺灣證券交易所（TWSE）、行政院主計總處總體統計資料庫（CPI）｜歷史基準區間：2011/01 – 2026/10（N = 190 月，雙重滯後無前視）</p>
+    <p class="disclaimer">免責聲明：本工具與歷史回測模型僅供115學年上學期課程研究教學參考，過去績效不代表未來表現，亦不構成任何個別有價證券或投資組合之買賣建議。</p>
+  </footer>
+
+  <!-- QR Code Modal -->
+  <div id="qrModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="qrModalTitle">簡報聽眾掃碼即用 QR Code</h3>
+        <button id="btnCloseQr" class="btn-icon" type="button" aria-label="關閉">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">部署至 Vercel 或 GitHub Pages 後，將此 QR Code 放至簡報結尾，聽眾用手機掃描即可直接試算當下台股 P/E 與 CAPE。</p>
+        <div class="qr-frame">
+          <img id="qrImage" alt="網頁 QR Code" width="210" height="210" />
+        </div>
+        <div class="qr-url-row">
+          <input id="qrUrlInput" type="text" readonly />
+          <button id="btnCopyUrl" class="btn btn-primary btn-sm" type="button">複製網址</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="data/taiex_cape_data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
