@@ -683,7 +683,7 @@
 
     const W = rect.width;
     const H = rect.height;
-    const pad = { top: 20, right: 20, bottom: 34, left: 46 };
+    const pad = { top: 20, right: 56, bottom: 34, left: 46 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
 
@@ -691,8 +691,13 @@
     const yMin = 5;
     const yMax = Math.max(52, Math.ceil(m.cape / 5) * 5 + 3);
 
+    const maxHistPrice = Math.max(...SERIES.map((d) => d.price || 0), m.taiex || 0);
+    const pMin = 0;
+    const pMax = Math.max(50000, Math.ceil(maxHistPrice / 10000) * 10000);
+
     const toX = (idx) => pad.left + (idx / (n - 1)) * plotW;
     const toY = (val) => pad.top + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
+    const toPriceY = (val) => pad.top + plotH - ((val - pMin) / (pMax - pMin)) * plotH;
     historyLayout = { pad, plotW, plotH, n, toX, toY };
 
     ctx.clearRect(0, 0, W, H);
@@ -700,7 +705,7 @@
     // Neutral Baseline Zone shaded band (CAPE P50 ~ P75) on History Chart
     const hyP50 = toY(META.capeQuantiles.p50);
     const hyP75 = toY(META.capeQuantiles.p75);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
     ctx.fillRect(pad.left, hyP75, plotW, Math.max(0, hyP50 - hyP75));
 
     ctx.save();
@@ -724,7 +729,7 @@
       (hyP50 + hyP75) / 2 + 3.5
     );
 
-    // Y grid
+    // Left Y grid (P/E & CAPE)
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 1;
     ctx.font = '11px "JetBrains Mono", monospace';
@@ -739,7 +744,19 @@
       ctx.fillText(`${y}x`, pad.left - 8, py + 4);
     }
 
+    // Right Y axis labels (TAIEX Index)
+    ctx.fillStyle = '#b45309';
+    ctx.font = '10.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    const pStep = pMax > 60000 ? 20000 : 10000;
+    for (let p = 0; p <= pMax; p += pStep) {
+      const py = toPriceY(p);
+      ctx.fillText(p === 0 ? '0' : `${Math.round(p / 1000)}k`, pad.left + plotW + 8, py + 4);
+    }
+
     // X year labels
+    ctx.fillStyle = '#64748b';
+    ctx.font = '11px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     for (let i = 0; i < n; i++) {
       if (SERIES[i].ym.endsWith('-01')) {
@@ -751,7 +768,31 @@
       }
     }
 
-    // P/E Line
+    // TAIEX Index Area + Line (Right Y-Axis)
+    ctx.save();
+    ctx.beginPath();
+    SERIES.forEach((d, i) => {
+      const px = toX(i);
+      const py = toPriceY(d.price);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Soft area fill under TAIEX
+    ctx.lineTo(toX(n - 1), pad.top + plotH);
+    ctx.lineTo(toX(0), pad.top + plotH);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+    grad.addColorStop(0, 'rgba(217, 119, 6, 0.14)');
+    grad.addColorStop(1, 'rgba(217, 119, 6, 0.01)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.restore();
+
+    // P/E Line (Left Y-Axis)
     ctx.beginPath();
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 1.6;

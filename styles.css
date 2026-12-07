@@ -663,6 +663,7 @@ html, body {
 .line-contour { border-top: 2px dashed #0f766e; height: 0; }
 .line-cape { background: #1d4ed8; }
 .line-pe { background: #94a3b8; }
+.line-taiex { background: #d97706; }
 .line-now { border-top: 2px dashed #dc2626; height: 0; }
 
 .band-sample {
