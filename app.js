@@ -1011,21 +1011,104 @@
     updateUI();
   }
 
+  let cooldownTimer = null;
+  const SYNC_BTN_DEFAULT_HTML = els.btnSyncLive.innerHTML;
+
+  function startSyncCooldown(seconds = 15) {
+    clearInterval(cooldownTimer);
+    let left = seconds;
+    els.btnSyncLive.disabled = true;
+    els.btnSyncLive.textContent = `已同步 (${left}s)`;
+    cooldownTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(cooldownTimer);
+        els.btnSyncLive.disabled = false;
+        els.btnSyncLive.innerHTML = SYNC_BTN_DEFAULT_HTML;
+      } else {
+        els.btnSyncLive.textContent = `已同步 (${left}s)`;
+      }
+    }, 1000);
+  }
+
+  async function fetchCachedCpi(anchorMonth) {
+    const cacheKey = `taiex_cpi_v1_${anchorMonth}`;
+    try {
+      const cached = sessionStorage.getItem(cacheKey);
+      if (cached) return JSON.parse(cached);
+    } catch (_) {
+      // sessionStorage unavailable
+    }
+    try {
+      const res = await fetch(`/api/cpi?anchorMonth=${encodeURIComponent(anchorMonth)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.cpi) {
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify(json));
+          } catch (_) {}
+          return json;
+        }
+      }
+    } catch (_) {
+      // Ignore; fallback will supply CPI
+    }
+    return null;
+  }
+
   async function syncLiveData(userTriggered = false) {
     els.btnSyncLive.disabled = true;
     if (userTriggered) {
-      setSyncStatus('idle', '正在連線證交所…');
+      setSyncStatus('idle', '正在同步最新行情…');
     }
 
-    // 1. Try Vercel Serverless Function (/api/twse) with anchorMonth for automatic CPI rebase chain-linking
+    const embeddedLive = window.TAIEX_LIVE_LATEST || DATA.liveLatest || {};
+    const reportEps = embeddedLive.peReportEps || META.lastEps || 1914.74;
+    const reportMonth = embeddedLive.peReportMonth || META.lastMonth || '2026-10';
+    const anchorMonth = META.cpiLatestMonth || META.lastMonth || '2026-10';
+
+    // 1. Primary: Vercel decoupled intraday /api/quote (60s Edge CDN) + /api/cpi (24h Edge CDN)
     try {
-      const anchorParam = encodeURIComponent(META.cpiLatestMonth || META.lastMonth);
-      const res = await fetch(`/api/twse?anchorMonth=${anchorParam}`, { cache: 'no-store' });
+      const quoteUrl = `/api/quote?reportEps=${encodeURIComponent(reportEps)}&reportMonth=${encodeURIComponent(reportMonth)}`;
+      const [quoteRes, cpiData] = await Promise.all([
+        fetch(quoteUrl),
+        fetchCachedCpi(anchorMonth)
+      ]);
+      if (quoteRes.ok) {
+        const quote = await quoteRes.json();
+        if (quote && quote.taiex) {
+          const cpiVal = cpiData?.cpi || embeddedLive.cpi || META.lastCpi;
+          const cpiMonth = cpiData?.cpiMonth || embeddedLive.cpiMonth || META.cpiLatestMonth || META.lastMonth;
+          const cpiBaseLabel = cpiData?.cpiBaseLabel || embeddedLive.cpiBaseLabel || META.cpiBaseLabel;
+          const cpiAtAnchor = cpiData?.cpiAtAnchor || META.lastCpi;
+          const marketLabel = quote.marketStatusLabel || (quote.isIntraday ? `盤中即時 ${quote.time || ''}` : `已收盤 ${quote.date}`);
+          const merged = {
+            ...quote,
+            cpi: cpiVal,
+            cpiMonth,
+            cpiBaseLabel,
+            cpiAtAnchor,
+            sourceLabel: `${marketLabel}｜CPI ${cpiMonth}`
+          };
+          applyMarketPayload(merged, true);
+          if (userTriggered) startSyncCooldown(15);
+          else els.btnSyncLive.disabled = false;
+          return;
+        }
+      }
+    } catch (_) {
+      // Fallback to /api/twse or static JSON
+    }
+
+    // 2. Fallback: Legacy combined /api/twse
+    try {
+      const res = await fetch(`/api/twse?anchorMonth=${encodeURIComponent(anchorMonth)}`);
       if (res.ok) {
         const json = await res.json();
         if (json && json.taiex) {
           applyMarketPayload(json, true);
-          els.btnSyncLive.disabled = false;
+          if (userTriggered) startSyncCooldown(15);
+          else els.btnSyncLive.disabled = false;
           return;
         }
       }
@@ -1033,7 +1116,7 @@
       // Fallback to static live_latest.json
     }
 
-    // 2. Try GitHub Pages / static auto-updated JSON (data/live_latest.json)
+    // 3. Fallback: GitHub Pages / static auto-updated JSON (data/live_latest.json)
     try {
       const res = await fetch('data/live_latest.json', { cache: 'no-store' });
       if (res.ok) {
@@ -1044,16 +1127,16 @@
             json.source === 'twse_openapi' ||
             json.source === 'twse_live';
           applyMarketPayload(json, isLive);
-          els.btnSyncLive.disabled = false;
+          if (userTriggered) startSyncCooldown(15);
+          else els.btnSyncLive.disabled = false;
           return;
         }
       }
     } catch (_) {
-      // Fallback to embedded baseline
+      // Fallback to embedded snapshot
     }
 
-    // 3. Fallback to embedded live snapshot (works even via file:// offline!) or CSV baseline
-    const embeddedLive = window.TAIEX_LIVE_LATEST || DATA.liveLatest;
+    // 4. Fallback: Embedded live snapshot (works even via file:// offline!)
     if (embeddedLive && embeddedLive.taiex) {
       const isLive =
         embeddedLive.source === 'twse_dgbas_live' ||
@@ -1064,7 +1147,8 @@
       setSyncStatus('baseline', `內建基準 (${META.lastMonth})`);
       updateUI();
     }
-    els.btnSyncLive.disabled = false;
+    if (userTriggered) startSyncCooldown(15);
+    else els.btnSyncLive.disabled = false;
   }
 
   els.btnSyncLive.addEventListener('click', () => syncLiveData(true));
