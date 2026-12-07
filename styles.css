@@ -353,6 +353,15 @@ html, body {
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
 }
 
+@keyframes syncFlash {
+  0% { border-color: #059669; box-shadow: 0 0 0 4px rgba(5, 150, 105, 0.28); background: #ecfdf5; }
+  100% { border-color: var(--border-strong); box-shadow: none; background: var(--surface); }
+}
+
+.input-with-unit.input-flash {
+  animation: syncFlash 0.9s ease-out;
+}
+
 .input-with-unit input {
   width: 100%;
   border: none;

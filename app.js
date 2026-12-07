@@ -263,12 +263,21 @@
     const m = calcMetrics(state.taiex, state.pe, state.cpi);
     currentMetrics = m;
 
-    // Delta vs baseline
+    // Delta vs baseline (show intraday/daily change when at live baseline)
     const deltaPct = ((m.taiex - state.baseTaiex) / state.baseTaiex) * 100;
-    els.taiexDeltaTag.textContent =
-      Math.abs(deltaPct) < 0.05 ? '當下基準 0.0%' : `模擬 ${formatSigned(deltaPct, 1)}%`;
-    els.taiexDeltaTag.className =
-      'delta-tag' + (deltaPct > 0.05 ? ' pos' : deltaPct < -0.05 ? ' neg' : '');
+    if (Math.abs(deltaPct) < 0.05) {
+      if (state.liveMarketLabel && state.liveChange !== null && Number.isFinite(state.liveChange)) {
+        const chSign = state.liveChange >= 0 ? '+' : '';
+        els.taiexDeltaTag.textContent = `${state.liveMarketLabel} (${chSign}${state.liveChange.toFixed(2)})`;
+        els.taiexDeltaTag.className = 'delta-tag' + (state.liveChange > 0 ? ' pos' : state.liveChange < 0 ? ' neg' : '');
+      } else {
+        els.taiexDeltaTag.textContent = '當下基準 0.0%';
+        els.taiexDeltaTag.className = 'delta-tag';
+      }
+    } else {
+      els.taiexDeltaTag.textContent = `模擬 ${formatSigned(deltaPct, 1)}%`;
+      els.taiexDeltaTag.className = 'delta-tag' + (deltaPct > 0.05 ? ' pos' : ' neg');
+    }
 
     // Micro displays
     els.impliedEpsDisplay.textContent = formatNum(m.impliedEps, 2);
@@ -960,6 +969,8 @@
   function applyMarketPayload(payload, isLive) {
     if (!payload || !payload.taiex) return;
     state.baseTaiex = Number(payload.taiex);
+    state.liveChange = payload.change !== undefined && payload.change !== null ? Number(payload.change) : null;
+    state.liveMarketLabel = payload.marketStatusLabel || null;
     if (payload.pe) {
       state.basePe = Number(payload.pe);
       state.baseEps = state.baseTaiex / state.basePe;
@@ -1005,6 +1016,19 @@
     }
 
     applyDynamicMetaLabels(payload.cpiMonth, payload.cpiBaseLabel);
+
+    // Reset quick-shock pills back to "當下"
+    document.querySelectorAll('.pill-btn').forEach((b) => {
+      b.classList.toggle('pill-active', b.dataset.shock === '0');
+    });
+
+    // Visual flash feedback on TAIEX & P/E inputs so user clearly sees the sync update
+    [els.inputTaiex.parentElement, els.inputPe.parentElement].forEach((box) => {
+      if (!box) return;
+      box.classList.remove('input-flash');
+      void box.offsetWidth;
+      box.classList.add('input-flash');
+    });
 
     const label = payload.sourceLabel || (isLive ? `證交所即時 (${payload.date})` : `基準月報 (${META.lastMonth})`);
     setSyncStatus(isLive ? 'live' : 'baseline', label);
@@ -1071,7 +1095,7 @@
     try {
       const quoteUrl = `/api/quote?reportEps=${encodeURIComponent(reportEps)}&reportMonth=${encodeURIComponent(reportMonth)}`;
       const [quoteRes, cpiData] = await Promise.all([
-        fetch(quoteUrl),
+        fetch(quoteUrl, { cache: 'no-cache' }),
         fetchCachedCpi(anchorMonth)
       ]);
       if (quoteRes.ok) {
