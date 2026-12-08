@@ -1,7 +1,7 @@
 {
   "cpiBaseLabel": "指數基期：民國110年=100",
-  "cpiLatestMonth": "2026-10",
-  "updatedAt": "2026-12-08T04:56:08+08:00",
+  "cpiLatestMonth": "2026-11",
+  "updatedAt": "2026-12-09T03:40:10+08:00",
   "months": [
     {
       "ym": "2001-01",
@@ -4322,7 +4322,7 @@
       "dy": 1.58,
       "pb": 4.21,
       "eps": 1758.3,
-      "cpi": 112.83,
+      "cpi": 112.85,
       "ret1y": null,
       "ret3y": null,
       "ret5y": null,
@@ -4336,7 +4336,7 @@
       "dy": 1.67,
       "pb": 3.95,
       "eps": 1914.74,
-      "cpi": 112.9,
+      "cpi": 112.92,
       "ret1y": null,
       "ret3y": null,
       "ret5y": null,
@@ -4350,7 +4350,7 @@
       "dy": null,
       "pb": null,
       "eps": 1914.74,
-      "cpi": null,
+      "cpi": 112.95,
       "ret1y": null,
       "ret3y": null,
       "ret5y": null,
