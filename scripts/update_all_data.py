@@ -7,12 +7,14 @@ Zero external dependencies (Python 3 standard library only).
 1. Fetches official monthly CPI (1981M01 -> present) from Taiwan DGBAS
    via data.gov.tw dataset 6019 (消費者物價基本分類指數, pr0101a1m.xml).
    Automatically aligns ALL historical CPI rows whenever DGBAS rebases CPI
-   (e.g., ROC 110=100 -> ROC 115=100 -> ROC 120=100).
-2. Fetches latest daily TAIEX close & market-cap weighted Market P/E from
-   Taiwan Stock Exchange (TWSE) OpenAPI (FMTQIK, BWIBBU_ALL, STOCK_DAY_ALL,
-   t187ap03_L).
-3. Automatically appends any newly completed calendar months to
-   data/monthly_history.json using TWSE monthly FMTQIK averages.
+   (e.g., ROC 110=100 -> 111/112/113/115/120=100) with chain-link safeguard.
+2. Fetches official TWSE monthly reports (證券市場統計概要與市場總市值、
+   投資報酬率、本益比、殖利率一覽表, index02 -> C02001.zip / .xls) from
+   ROC 115-11 (2026-11) onwards using a built-in pure-Python OLE2/BIFF8
+   parser. Extracts exact official TAIEX Average, P/E, Dividend Yield, P/B,
+   and implied TTM EPS, and also refreshes revised prior months.
+3. Fetches latest daily TAIEX close from TWSE OpenAPI (FMTQIK) and scales
+   current P/E consistently from the latest official monthly report EPS.
 4. Recomputes the full rolling 120-month double-lagged no-lookahead 10Y
    real average EPS, CAPE, expanding quantiles (P25/P50/P75), and forward
    returns, then regenerates:
@@ -22,11 +24,14 @@ Zero external dependencies (Python 3 standard library only).
      - data/live_latest.json
 """
 
+import io
 import json
 import os
 import re
+import struct
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime, timezone, timedelta
 
 TZ_TW = timezone(timedelta(hours=8))
@@ -34,11 +39,13 @@ TZ_TW = timezone(timedelta(hours=8))
 DGBAS_DATASET_META_URL = "https://data.gov.tw/api/v2/rest/dataset/6019"
 DGBAS_XML_FALLBACK_URL = "https://ws.dgbas.gov.tw/001/Upload/461/relfile/11525/230555/pr0101a1m.xml"
 
+TWSE_INDEX02_LIST_URL = "https://www.twse.com.tw/rwd/zh/statistics/download?type=02&date={year}0101&response=json"
+TWSE_STATIC_HOST = "https://www.twse.com.tw"
 TWSE_FMTQIK_OPENAPI = "https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK"
 TWSE_FMTQIK_MONTHLY = "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?response=json&date={yyyymm}01"
 
 HEADERS = {
-    "User-Agent": "TAIEX-CAPE-Autonomous-Updater/2.0",
+    "User-Agent": "TAIEX-CAPE-Autonomous-Updater/3.0",
     "Accept": "application/json, application/xml, text/xml, */*",
 }
 
@@ -62,10 +69,14 @@ REGRESSION_PARAMS = {
 }
 
 
-def http_get_text(url: str, timeout: int = 25) -> str:
+def http_get_bytes(url: str, timeout: int = 25) -> bytes:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        return resp.read()
+
+
+def http_get_text(url: str, timeout: int = 25) -> str:
+    return http_get_bytes(url, timeout=timeout).decode("utf-8", errors="replace")
 
 
 def http_get_json(url: str, timeout: int = 25):
@@ -96,6 +107,257 @@ def quantile(sorted_arr, p: float) -> float:
     f = int(k)
     c = min(f + 1, len(sorted_arr) - 1)
     return round(sorted_arr[f] + (sorted_arr[c] - sorted_arr[f]) * (k - f), 2)
+
+
+# =============================================================================
+# Pure-Python OLE2 + BIFF8 (.xls) Reader for TWSE C02001 Monthly Reports
+# =============================================================================
+def _decode_rk(rk: int) -> float:
+    if rk & 2:
+        val = struct.unpack("<i", struct.pack("<I", rk))[0] >> 2
+    else:
+        val = struct.unpack("<d", struct.pack("<II", 0, rk & 0xFFFFFFFC))[0]
+    return val / 100.0 if (rk & 1) else float(val)
+
+
+def _read_xls_sheet0_cells(xls_bytes: bytes):
+    sector_size = 1 << struct.unpack_from("<H", xls_bytes, 30)[0]
+    dir_start = struct.unpack_from("<I", xls_bytes, 48)[0]
+    difat_start = struct.unpack_from("<I", xls_bytes, 68)[0]
+
+    def sec_off(s):
+        return (s + 1) * sector_size
+
+    fat_sectors = [x for x in struct.unpack_from("<109I", xls_bytes, 76) if x < 0xFFFFFFFC]
+    cur = difat_start
+    while cur < 0xFFFFFFFC:
+        vals = struct.unpack_from(f"<{sector_size // 4}I", xls_bytes, sec_off(cur))
+        fat_sectors.extend(x for x in vals[:-1] if x < 0xFFFFFFFC)
+        cur = vals[-1]
+
+    fat = []
+    for s in fat_sectors:
+        fat.extend(struct.unpack_from(f"<{sector_size // 4}I", xls_bytes, sec_off(s)))
+
+    def read_chain(start):
+        out = bytearray()
+        s = start
+        seen = set()
+        while s < 0xFFFFFFFC and s not in seen:
+            seen.add(s)
+            out.extend(xls_bytes[sec_off(s) : sec_off(s) + sector_size])
+            s = fat[s]
+        return bytes(out)
+
+    dir_bytes = read_chain(dir_start)
+    wb = None
+    for i in range(0, len(dir_bytes), 128):
+        entry = dir_bytes[i : i + 128]
+        nlen = struct.unpack_from("<H", entry, 64)[0]
+        if nlen < 2:
+            continue
+        name = entry[: nlen - 2].decode("utf-16le", errors="ignore")
+        if name in ("Workbook", "Book"):
+            start_sec = struct.unpack_from("<I", entry, 116)[0]
+            size = struct.unpack_from("<I", entry, 120)[0]
+            wb = read_chain(start_sec)[:size]
+            break
+
+    if wb is None:
+        raise RuntimeError("Workbook stream not found in .xls")
+
+    pos = 0
+    recs = []
+    while pos + 4 <= len(wb):
+        rid, rl = struct.unpack_from("<HH", wb, pos)
+        recs.append((rid, wb[pos + 4 : pos + 4 + rl]))
+        pos += 4 + rl
+
+    # Parse Shared String Table (SST)
+    sst = []
+    for i, (rid, pl) in enumerate(recs):
+        if rid == 0x00FC:
+            chunks = [pl]
+            j = i + 1
+            while j < len(recs) and recs[j][0] == 0x003C:
+                chunks.append(recs[j][1])
+                j += 1
+            ci, cp = 0, 8
+            total_unique = struct.unpack_from("<I", chunks[0], 4)[0]
+
+            def rb(n):
+                nonlocal ci, cp
+                out = bytearray()
+                while len(out) < n:
+                    take = min(n - len(out), len(chunks[ci]) - cp)
+                    out.extend(chunks[ci][cp : cp + take])
+                    cp += take
+                    if cp >= len(chunks[ci]) and len(out) < n:
+                        ci += 1
+                        cp = 0
+                return bytes(out)
+
+            def rc(n, is16):
+                nonlocal ci, cp
+                out = []
+                rem = n
+                while rem > 0:
+                    if cp >= len(chunks[ci]):
+                        ci += 1
+                        is16 = bool(chunks[ci][0] & 1)
+                        cp = 1
+                    bpc = 2 if is16 else 1
+                    take = min(rem, (len(chunks[ci]) - cp) // bpc)
+                    out.append(chunks[ci][cp : cp + take * bpc].decode("utf-16le" if is16 else "latin1", errors="replace"))
+                    cp += take * bpc
+                    rem -= take
+                return "".join(out)
+
+            for _ in range(total_unique):
+                if cp >= len(chunks[ci]):
+                    ci += 1
+                    cp = 0
+                cch = struct.unpack_from("<H", rb(2), 0)[0]
+                flags = rb(1)[0]
+                rt = struct.unpack_from("<H", rb(2), 0)[0] if (flags & 8) else 0
+                ext = struct.unpack_from("<I", rb(4), 0)[0] if (flags & 4) else 0
+                sst.append(rc(cch, bool(flags & 1)))
+                if rt:
+                    rb(rt * 4)
+                if ext:
+                    rb(ext)
+            break
+
+    # Extract Sheet 0 cells
+    cells = {}
+    in_s0 = False
+    sheet_count = 0
+    for rid, pl in recs:
+        if rid == 0x0809 and len(pl) >= 4 and struct.unpack_from("<H", pl, 2)[0] == 0x0010:
+            sheet_count += 1
+            in_s0 = sheet_count == 1
+        elif not in_s0:
+            continue
+        elif rid == 0x00FD:
+            r, c, _, idx = struct.unpack_from("<HHHI", pl, 0)
+            cells[(r, c)] = sst[idx] if idx < len(sst) else ""
+        elif rid == 0x0203:
+            r, c, _ = struct.unpack_from("<HHH", pl, 0)
+            cells[(r, c)] = struct.unpack_from("<d", pl, 6)[0]
+        elif rid == 0x027E:
+            r, c, _, rk = struct.unpack_from("<HHHI", pl, 0)
+            cells[(r, c)] = _decode_rk(rk)
+        elif rid == 0x00BD:
+            r, c1 = struct.unpack_from("<HH", pl, 0)
+            c2 = struct.unpack_from("<H", pl, len(pl) - 2)[0]
+            for k, c in enumerate(range(c1, c2 + 1)):
+                cells[(r, c)] = _decode_rk(struct.unpack_from("<I", pl, 4 + k * 6 + 2)[0])
+        elif rid == 0x0006:
+            r, c = struct.unpack_from("<HH", pl, 0)
+            if not (pl[12] == 0xFF and pl[13] == 0xFF):
+                cells[(r, c)] = struct.unpack_from("<d", pl, 6)[0]
+    return cells
+
+
+def _to_float(val):
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val or "").replace(",", "").strip()
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_c02001_zip(zip_bytes: bytes):
+    """Parse Sheet 0 of TWSE C02001.zip -> dict of {'YYYY-MM': {price, pe, dy, pb, eps}}."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        xls_name = next((n for n in z.namelist() if n.lower().endswith(".xls")), z.namelist()[0])
+        xls_bytes = z.read(xls_name)
+
+    cells = _read_xls_sheet0_cells(xls_bytes)
+    if not cells:
+        return {}
+
+    max_r = max(r for r, _ in cells)
+    parsed = {}
+    current_roc_year = None
+
+    for r in range(13, max_r + 1):
+        label = str(cells.get((r, 0), "")).strip()
+        if not label or "註" in label or "Note" in label:
+            continue
+        # Skip YTD summary rows like "115年(1-11)月" or annual rows like "114(2025)"
+        if "(" in label or "（" in label:
+            continue
+
+        m_full = re.match(r"^(\d{2,3})\s*年\s*(\d{1,2})\s*月$", label)
+        m_mon = re.match(r"^(\d{1,2})\s*月$", label)
+
+        if m_full:
+            current_roc_year = int(m_full.group(1))
+            month_num = int(m_full.group(2))
+        elif m_mon and current_roc_year is not None:
+            month_num = int(m_mon.group(1))
+        else:
+            continue
+
+        price = _to_float(cells.get((r, 9)))   # 發行量加權股價指數(平均)
+        pe = _to_float(cells.get((r, 11)))     # 本益比 P/E
+        dy = _to_float(cells.get((r, 12)))     # 殖利率 (%)
+        pb = _to_float(cells.get((r, 13)))     # 股價淨值比 P/B
+
+        if price and pe and price > 0 and pe > 0:
+            ym = f"{current_roc_year + 1911:04d}-{month_num:02d}"
+            parsed[ym] = {
+                "price": round(price, 2),
+                "pe": round(pe, 2),
+                "dy": round(dy, 2) if dy is not None else None,
+                "pb": round(pb, 2) if pb is not None else None,
+                "eps": round(price / pe, 4),
+            }
+    return parsed
+
+
+def fetch_twse_official_monthly_reports(start_year: int, end_year: int):
+    """Fetch official TWSE index02 C02001.zip monthly reports for start_year..end_year."""
+    all_months = {}
+    for year in range(start_year, end_year + 1):
+        try:
+            list_url = TWSE_INDEX02_LIST_URL.format(year=year)
+            doc = http_get_json(list_url, timeout=20)
+            if doc.get("stat") != "OK" or not doc.get("data"):
+                continue
+
+            # Find row 0: 證券市場統計概要與市場總市值、投資報酬率、本益比、殖利率一覽表
+            target_row = None
+            for row in doc["data"]:
+                if row and "本益比" in str(row[0]) and "統計概要" in str(row[0]):
+                    target_row = row
+                    break
+            if not target_row:
+                continue
+
+            # Find the LATEST published month's ZIP in this year (it contains all months 1..M of that year!)
+            latest_zip_path = None
+            for col in target_row[1:13]:
+                s = str(col or "")
+                m = re.search(r"url=(/staticFiles/[^\s&]+_C02001\.zip)", s)
+                if m:
+                    latest_zip_path = m.group(1)
+
+            if not latest_zip_path:
+                continue
+
+            zip_url = TWSE_STATIC_HOST + latest_zip_path
+            print(f"[TWSE-INDEX02] Downloading {zip_url} ...")
+            zip_bytes = http_get_bytes(zip_url, timeout=25)
+            year_months = parse_c02001_zip(zip_bytes)
+            all_months.update(year_months)
+            print(f"[TWSE-INDEX02] Parsed {len(year_months)} official monthly rows for {year} (latest={max(year_months) if year_months else 'none'}).")
+        except Exception as exc:
+            print(f"[TWSE-INDEX02] Warning for year {year}: {exc}")
+    return all_months
 
 
 # =============================================================================
@@ -165,7 +427,7 @@ def fetch_dgbas_cpi():
 
 
 # =============================================================================
-# 2. Fetch Live TAIEX from TWSE OpenAPI & Estimate P/E from Latest Monthly Report EPS
+# 2. Fetch Live TAIEX from TWSE OpenAPI & Scale P/E from Latest Official Report EPS
 # =============================================================================
 def fetch_twse_live(latest_report_eps: float, latest_report_ym: str):
     print("[TWSE] Fetching daily TAIEX (FMTQIK) ...")
@@ -211,11 +473,9 @@ def fetch_twse_monthly_avg_taiex(ym: str):
 # 3. Rolling 120-Month Double-Lagged No-Lookahead CAPE Recomputation
 # =============================================================================
 def rebuild_series(history_months, cpi_base_label, dgbas_latest_ym, dgbas_latest_cpi):
-    # Ensure chronological order
     months = sorted(history_months, key=lambda r: r["ym"])
     n = len(months)
 
-    # Helper to get effective CPI at index idx (carrying forward latest published if None)
     def get_cpi(idx):
         for j in range(idx, -1, -1):
             if months[j].get("cpi") is not None:
@@ -225,7 +485,7 @@ def rebuild_series(history_months, cpi_base_label, dgbas_latest_ym, dgbas_latest
     valid_series = []
     for i in range(n):
         row = months[i]
-        # Compute forward annualized returns if future price exists
+
         def fwd_cagr(years):
             target = i + years * 12
             if target < n and row["price"] and months[target]["price"]:
@@ -239,21 +499,13 @@ def rebuild_series(history_months, cpi_base_label, dgbas_latest_ym, dgbas_latest
         ret10y = fwd_cagr(10)
 
         if i >= 120:
-            # Double-lagged no-lookahead: prior 120 months EPS (i-120 .. i-1),
-            # deflated to known CPI_{i-1}
             ref_cpi = get_cpi(i - 1)
-            real_eps_sum = 0.0
-            for j in range(i - 120, i):
-                c_j = get_cpi(j)
-                real_eps_sum += months[j]["eps"] * (ref_cpi / c_j)
+            real_eps_sum = sum(months[j]["eps"] * (ref_cpi / get_cpi(j)) for j in range(i - 120, i))
             avg_eps_10y_lag = real_eps_sum / 120.0
             cape_lag = row["price"] / avg_eps_10y_lag
 
-            # Current-month CPI version for reference
             curr_cpi = get_cpi(i)
-            real_eps_curr_sum = sum(
-                months[j]["eps"] * (curr_cpi / get_cpi(j)) for j in range(i - 119, i + 1)
-            )
+            real_eps_curr_sum = sum(months[j]["eps"] * (curr_cpi / get_cpi(j)) for j in range(i - 119, i + 1))
             avg_eps_10y_curr = real_eps_curr_sum / 120.0
             cape_curr = row["price"] / avg_eps_10y_curr
 
@@ -275,7 +527,6 @@ def rebuild_series(history_months, cpi_base_label, dgbas_latest_ym, dgbas_latest
                 "ret10y": ret10y,
             })
 
-    # Live 10Y Real Avg EPS for TODAY (strictly prior 120 completed months, deflated to latest DGBAS CPI)
     last120 = months[-120:]
     live_base_cpi = dgbas_latest_cpi
     live_avg_eps_10y = sum(
@@ -333,14 +584,49 @@ def main():
     months = hist_doc["months"]
     cpi_base_label = hist_doc.get("cpiBaseLabel", "指數基期：民國110年=100")
 
-    # 1. Sync DGBAS CPI (full series back-aligned to latest base year + chain-link safeguard)
+    now_tw = datetime.now(TZ_TW)
+    months_by_ym = {r["ym"]: r for r in months}
+
+    # 1. Sync Official TWSE index02 Monthly Reports (C02001.zip) from 2026-11 onwards
+    official_twse = fetch_twse_official_monthly_reports(start_year=2026, end_year=now_tw.year)
+    official_updated = 0
+    for ym, vals in sorted(official_twse.items()):
+        if ym < "2026-11":
+            continue
+        if ym in months_by_ym:
+            row = months_by_ym[ym]
+            row["price"] = vals["price"]
+            row["pe"] = vals["pe"]
+            row["dy"] = vals["dy"]
+            row["pb"] = vals["pb"]
+            row["eps"] = vals["eps"]
+            row["source"] = "twse_monthly_report"
+        else:
+            months_by_ym[ym] = {
+                "ym": ym,
+                "price": vals["price"],
+                "pe": vals["pe"],
+                "dy": vals["dy"],
+                "pb": vals["pb"],
+                "eps": vals["eps"],
+                "cpi": None,
+                "ret1y": None,
+                "ret3y": None,
+                "ret5y": None,
+                "ret10y": None,
+                "source": "twse_monthly_report",
+            }
+        official_updated += 1
+        print(f"[TWSE-INDEX02] Applied official {ym}: avgTAIEX={vals['price']}, PE={vals['pe']}, DY={vals['dy']}%, PB={vals['pb']}, EPS={vals['eps']:.2f}")
+
+    months = [months_by_ym[k] for k in sorted(months_by_ym.keys())]
+
+    # 2. Sync DGBAS CPI (full series back-aligned to latest base year + chain-link safeguard)
     dgbas = None
     try:
         dgbas = fetch_dgbas_cpi()
         cpi_base_label = dgbas["base_label"]
 
-        # Compute chain-link ratio from overlapping months in case a future rebase
-        # ever omits very old historical months from the XML
         overlap_ratios = []
         for row in months:
             if row["ym"] in dgbas["cpi_map"] and row.get("cpi"):
@@ -367,7 +653,7 @@ def main():
         print(f"[DGBAS] Warning: CPI fetch failed ({exc}). Retaining existing CPI baseline.")
 
     latest_cpi_ym = dgbas["latest_ym"] if dgbas else months[-1]["ym"]
-    latest_cpi_val = dgbas["latest_cpi"] if dgbas else months[-1]["cpi"]
+    latest_cpi_val = dgbas["latest_cpi"] if dgbas else next(r["cpi"] for r in reversed(months) if r.get("cpi") is not None)
 
     # Locate latest official TWSE monthly report row (consistent P/E & EPS basis)
     official_rows = [r for r in months if r.get("source") in ("baseline_csv", "twse_monthly_report")]
@@ -375,26 +661,24 @@ def main():
     latest_report_eps = float(latest_report_row["eps"])
     latest_report_ym = latest_report_row["ym"]
 
-    # Keep any auto-appended provisional months aligned to latest official monthly report EPS
+    # Keep any provisional months (before C02001.zip is released) aligned to latest official report EPS
     for row in months:
         if row.get("source") == "auto_twse_dgbas":
             row["eps"] = round(latest_report_eps, 4)
             row["pe"] = round(row["price"] / latest_report_eps, 2)
 
-    # 2. Fetch live TWSE TAIEX & scale P/E from latest official monthly report EPS
+    # 3. Fetch live TWSE TAIEX & scale P/E from latest official monthly report EPS
     twse_live = None
     try:
         twse_live = fetch_twse_live(latest_report_eps=latest_report_eps, latest_report_ym=latest_report_ym)
         print(
             f"[TWSE] Live {twse_live['date']}: TAIEX={twse_live['taiex']}, "
-            f"P/E={twse_live['pe']} (scaled from {latest_report_ym} monthly report EPS={latest_report_eps:.2f})"
+            f"P/E={twse_live['pe']} (scaled from {latest_report_ym} official monthly report EPS={latest_report_eps:.2f})"
         )
     except Exception as exc:
         print(f"[TWSE] Warning: Live TWSE fetch failed ({exc}).")
 
-    # 3. Auto-append any newly completed calendar months (enables 10-year+ rolling history!)
-    now_tw = datetime.now(TZ_TW)
-    # Previous completed calendar month
+    # 4. Auto-append any completed month whose official C02001.zip hasn't been released yet
     first_of_this_month = now_tw.replace(day=1)
     prev_month_dt = first_of_this_month - timedelta(days=1)
     target_last_ym = prev_month_dt.strftime("%Y-%m")
@@ -405,20 +689,16 @@ def main():
         try:
             avg_price = fetch_twse_monthly_avg_taiex(cursor_ym)
             if avg_price is None:
-                print(f"[TWSE] No monthly FMTQIK data yet for {cursor_ym}, stopping backfill.")
                 break
-
-            ref_eps = latest_report_eps
-            est_pe = round(avg_price / ref_eps, 2)
+            est_pe = round(avg_price / latest_report_eps, 2)
             cpi_val = dgbas["cpi_map"].get(cursor_ym) if dgbas else None
-
             months.append({
                 "ym": cursor_ym,
                 "price": avg_price,
                 "pe": est_pe,
                 "dy": None,
                 "pb": None,
-                "eps": round(ref_eps, 4),
+                "eps": round(latest_report_eps, 4),
                 "cpi": cpi_val,
                 "ret1y": None,
                 "ret3y": None,
@@ -427,21 +707,21 @@ def main():
                 "source": "auto_twse_dgbas",
             })
             appended += 1
-            print(f"[ROLLING] Appended completed month {cursor_ym}: avgTAIEX={avg_price}, estPE={est_pe}, CPI={cpi_val}")
+            print(f"[ROLLING] Appended provisional month {cursor_ym}: avgTAIEX={avg_price}, estPE={est_pe}, CPI={cpi_val}")
         except Exception as exc:
             print(f"[ROLLING] Could not append {cursor_ym}: {exc}")
             break
         cursor_ym = next_ym(cursor_ym)
 
-    # 4. Rebuild full rolling 120-month no-lookahead CAPE & quantiles
+    # 5. Rebuild full rolling 120-month no-lookahead CAPE & quantiles
     meta, valid_series = rebuild_series(months, cpi_base_label, latest_cpi_ym, latest_cpi_val)
 
-    # Save monthly_history.json
     with open(HISTORY_PATH, "w", encoding="utf-8") as f:
         json.dump(
             {
                 "cpiBaseLabel": cpi_base_label,
                 "cpiLatestMonth": latest_cpi_ym,
+                "latestOfficialReportMonth": latest_report_ym,
                 "updatedAt": now_tw.isoformat(timespec="seconds"),
                 "months": months,
             },
@@ -450,13 +730,12 @@ def main():
             indent=2,
         )
 
-    # Save live_latest.json
     live_out = {
         "source": "twse_dgbas_live" if twse_live else "baseline_csv",
         "sourceLabel": (
             f"證交所 {twse_live['date']}｜主計總處CPI {latest_cpi_ym}"
             if twse_live
-            else f"基準月報 ({meta['lastMonth']})"
+            else f"官方月報 ({meta['lastMonth']})"
         ),
         "date": twse_live["date"] if twse_live else f"{meta['lastMonth']}-28",
         "taiex": twse_live["taiex"] if twse_live else meta["lastPrice"],
@@ -473,7 +752,6 @@ def main():
     with open(LIVE_JSON_PATH, "w", encoding="utf-8") as f:
         json.dump(live_out, f, ensure_ascii=False, indent=2)
 
-    # Save taiex_cape_data.json & .js (embed liveLatest in .js so file:// mode also shows real latest values!)
     payload = {"meta": meta, "series": valid_series, "liveLatest": live_out}
     with open(CAPE_JSON_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
@@ -487,8 +765,10 @@ def main():
         )
 
     print(
-        f"[DONE] Appended={appended}, ValidSeries={meta['validStart']}..{meta['validEnd']} (N={meta['validCount']}), "
-        f"Live10YAvgEPS={meta['liveAvgEps10yAtBaseCpi']} (window {meta['liveWindowStart']}..{meta['liveWindowEnd']})"
+        f"[DONE] OfficialUpdated={official_updated}, ProvisionalAppended={appended}, "
+        f"ValidSeries={meta['validStart']}..{meta['validEnd']} (N={meta['validCount']}), "
+        f"LatestMonthCAPE={meta['lastCapeLag']}, Live10YAvgEPS={meta['liveAvgEps10yAtBaseCpi']} "
+        f"(window {meta['liveWindowStart']}..{meta['liveWindowEnd']})"
     )
 
 

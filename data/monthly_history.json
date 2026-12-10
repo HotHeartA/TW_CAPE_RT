@@ -1,7 +1,8 @@
 {
   "cpiBaseLabel": "指數基期：民國110年=100",
-  "cpiLatestMonth": "2026-11",
-  "updatedAt": "2026-12-10T06:40:39+08:00",
+  "cpiLatestMonth": "2026-10",
+  "latestOfficialReportMonth": "2026-11",
+  "updatedAt": "2026-12-07T16:52:10+08:00",
   "months": [
     {
       "ym": "2001-01",
@@ -4322,7 +4323,7 @@
       "dy": 1.58,
       "pb": 4.21,
       "eps": 1758.3,
-      "cpi": 112.85,
+      "cpi": 112.83,
       "ret1y": null,
       "ret3y": null,
       "ret5y": null,
@@ -4336,7 +4337,7 @@
       "dy": 1.67,
       "pb": 3.95,
       "eps": 1914.74,
-      "cpi": 112.92,
+      "cpi": 112.9,
       "ret1y": null,
       "ret3y": null,
       "ret5y": null,
@@ -4346,16 +4347,16 @@
     {
       "ym": "2026-11",
       "price": 40873.67,
-      "pe": 21.35,
-      "dy": null,
-      "pb": null,
-      "eps": 1914.74,
-      "cpi": 112.95,
+      "pe": 20.03,
+      "dy": 1.84,
+      "pb": 3.37,
+      "eps": 2040.6226,
+      "cpi": null,
       "ret1y": null,
       "ret3y": null,
       "ret5y": null,
       "ret10y": null,
-      "source": "auto_twse_dgbas"
+      "source": "twse_monthly_report"
     }
   ]
 }

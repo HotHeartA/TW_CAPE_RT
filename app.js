@@ -76,12 +76,14 @@
     kpiCapeValue: $('kpiCapeValue'),
     kpiCapePrBadge: $('kpiCapePrBadge'),
     kpiCapeBar: $('kpiCapeBar'),
+    kpiCapeRatio: $('kpiCapeRatio'),
     kpiCapeZ: $('kpiCapeZ'),
 
     kpiRetValue: $('kpiRetValue'),
     kpiRetBand: $('kpiRetBand'),
     extrapolationAlert: $('extrapolationAlert'),
 
+    signalCard: $('signalCard'),
     kpiAllocBadge: $('kpiAllocBadge'),
     kpiSignalDot: $('kpiSignalDot'),
     kpiSignalTitle: $('kpiSignalTitle'),
@@ -237,11 +239,11 @@
   }
 
   function barColorForPr(pr) {
-    if (pr <= 35) return '#059669';
-    if (pr <= 50) return '#0284c7';
-    if (pr <= 75) return '#475569';
-    if (pr <= 90) return '#d97706';
-    return '#dc2626';
+    if (pr <= 35) return '#047857';
+    if (pr <= 50) return '#0096D6';
+    if (pr <= 75) return '#627D98';
+    if (pr <= 90) return '#F56E0F';
+    return '#E63946';
   }
 
   function formatNum(n, digits = 2) {
@@ -296,19 +298,26 @@
     els.kpiCapePrBadge.className = `badge ${badgeClassForPr(m.capePr)}`;
     els.kpiCapeBar.style.width = `${Math.min(100, Math.max(2, m.capePr))}%`;
     els.kpiCapeBar.style.backgroundColor = barColorForPr(m.capePr);
+    if (els.kpiCapeRatio) {
+      els.kpiCapeRatio.textContent = `比值 ${(m.cape / m.pe).toFixed(2)}x`;
+    }
     els.kpiCapeZ.textContent = `Z: ${formatSigned(m.capeZ, 2)}σ`;
 
     // KPI 3: 10Y Expected Return
     els.kpiRetValue.textContent = formatSigned(m.expRet10y, 2);
     els.kpiRetValue.style.color =
-      m.expRet10y >= 10 ? '#059669' : m.expRet10y >= 5 ? '#0f172a' : '#dc2626';
+      m.expRet10y >= 10 ? '#047857' : m.expRet10y >= 5 ? '#092435' : '#E63946';
     const lo = m.expRet10y - REG.rmse;
     const hi = m.expRet10y + REG.rmse;
     els.kpiRetBand.textContent = `參考區間 (±1 RMSE): ${formatSigned(lo, 1)}% ~ ${formatSigned(hi, 1)}%`;
     els.extrapolationAlert.classList.toggle('hidden', !m.isExtrapolated);
 
     // KPI 4: Signal & Quadrant
-    els.kpiSignalDot.textContent = m.tier.emoji;
+    if (els.signalCard) {
+      els.signalCard.className = `card kpi-card kpi-card-signal signal-tier-${m.tier.key}`;
+    }
+    els.kpiSignalDot.className = `signal-orb orb-${m.tier.key}`;
+    els.kpiSignalDot.textContent = '';
     els.kpiSignalTitle.textContent = m.tier.title;
     els.kpiQuadrantSub.textContent = `2×2 象限：${m.quadrantName}`;
     els.kpiAllocBadge.textContent = `參考股/債 ${m.tier.alloc}`;
@@ -377,31 +386,31 @@
     const xP75 = toX(META.peQuantiles.p75);
     const yP75 = toY(META.capeQuantiles.p75);
 
-    // 1. Bottom-left (PE <= P50 & CAPE <= P50): 🟢 雙低估
-    ctx.fillStyle = 'rgba(5, 150, 105, 0.085)';
+    // 1. Bottom-left (PE <= P50 & CAPE <= P50): 雙低估
+    ctx.fillStyle = 'rgba(4, 120, 87, 0.075)';
     ctx.fillRect(pad.left, yP50, Math.max(0, xP50 - pad.left), Math.max(0, pad.top + plotH - yP50));
 
-    // 2. Bottom-right (PE > P50 & CAPE <= P50): 🔵 衰退轉機
-    ctx.fillStyle = 'rgba(2, 132, 199, 0.075)';
+    // 2. Bottom-right (PE > P50 & CAPE <= P50): 高PE留意
+    ctx.fillStyle = 'rgba(0, 150, 214, 0.075)';
     ctx.fillRect(xP50, yP50, Math.max(0, pad.left + plotW - xP50), Math.max(0, pad.top + plotH - yP50));
 
-    // 3. Middle horizontal band (P50 < CAPE <= P75, all P/E): ⚪ 中性基準區
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+    // 3. Middle horizontal band (P50 < CAPE <= P75, all P/E): 中性基準區
+    ctx.fillStyle = 'rgba(98, 125, 152, 0.13)';
     ctx.fillRect(pad.left, yP75, plotW, Math.max(0, yP50 - yP75));
 
-    // 4. Top-left (PE <= P75 & CAPE > P75): 🟡 高 CAPE 警戒
-    ctx.fillStyle = 'rgba(217, 119, 6, 0.075)';
+    // 4. Top-left (PE <= P75 & CAPE > P75): 高CAPE留意
+    ctx.fillStyle = 'rgba(245, 110, 15, 0.085)';
     ctx.fillRect(pad.left, pad.top, Math.max(0, xP75 - pad.left), Math.max(0, yP75 - pad.top));
 
-    // 5. Top-right (PE > P75 & CAPE > P75): 🔴 雙高估風控
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.07)';
+    // 5. Top-right (PE > P75 & CAPE > P75): 雙高估風控
+    ctx.fillStyle = 'rgba(230, 57, 70, 0.075)';
     ctx.fillRect(xP75, pad.top, Math.max(0, pad.left + plotW - xP75), Math.max(0, yP75 - pad.top));
 
     // Gridlines
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
     ctx.font = '11px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#627D98';
 
     const xStep = xMax > 42 ? 6 : 4;
     for (let x = 8; x <= xMax; x += xStep) {
@@ -436,7 +445,7 @@
       const levels = [0, 5, 10, 15, 20];
       levels.forEach((lvl) => {
         ctx.beginPath();
-        ctx.strokeStyle = 'rgba(15, 118, 110, 0.45)';
+        ctx.strokeStyle = 'rgba(4, 120, 87, 0.50)';
         ctx.lineWidth = 1.3;
         ctx.setLineDash([5, 4]);
         let started = false;
@@ -467,7 +476,7 @@
         ctx.setLineDash([]);
 
         if (labelPt) {
-          ctx.fillStyle = '#0f766e';
+          ctx.fillStyle = '#047857';
           ctx.font = '600 10.5px "JetBrains Mono", monospace';
           ctx.textAlign = 'left';
           ctx.fillText(`${lvl >= 0 ? '+' : ''}${lvl}%/年`, labelPt.x + 3, labelPt.y - 4);
@@ -478,7 +487,7 @@
 
     // P50 Median Split Lines
     ctx.save();
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#092435';
     ctx.lineWidth = 1.4;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
@@ -489,9 +498,9 @@
     ctx.stroke();
 
     // P75 Warning Lines
-    ctx.strokeStyle = 'rgba(217, 119, 6, 0.72)';
-    ctx.lineWidth = 1.3;
-    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(230, 57, 70, 0.80)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([7, 3, 2, 3]);
     ctx.beginPath();
     ctx.moveTo(xP75, pad.top);
     ctx.lineTo(xP75, pad.top + plotH);
@@ -500,38 +509,32 @@
     ctx.stroke();
     ctx.restore();
 
-    // 5-Tier Zone Labels
-    ctx.font = '600 11px "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(5, 150, 105, 0.92)';
-    ctx.fillText('🟢 雙低估', pad.left + 8, pad.top + plotH - 10);
-
-    ctx.fillStyle = 'rgba(180, 83, 9, 0.92)';
-    ctx.fillText('🟡 高CAPE留意', pad.left + 8, pad.top + 16);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(2, 132, 199, 0.92)';
-    ctx.fillText('🔵 高PE留意', pad.left + plotW - 8, pad.top + plotH - 10);
-
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.92)';
-    ctx.fillText('🔴 雙高估風控', pad.left + plotW - 8, pad.top + 16);
+    // 5-Tier Zone Labels (crisp geometric dot + label)
+    drawZoneLabel(ctx, pad.left + 10, pad.top + plotH - 12, '#047857', '雙低估', '#047857', 'left');
+    drawZoneLabel(ctx, pad.left + 10, pad.top + 17, '#F56E0F', '高CAPE留意', '#B45309', 'left');
+    drawZoneLabel(ctx, pad.left + plotW - 10, pad.top + plotH - 12, '#0096D6', '高PE留意', '#0096D6', 'right');
+    drawZoneLabel(ctx, pad.left + plotW - 10, pad.top + 17, '#E63946', '雙高估風控', '#E63946', 'right');
 
     // Neutral Baseline Zone (中性基準區) label inside P50..P75 band
     const neutralMidY = (yP50 + yP75) / 2;
-    const neutralText = `⚪ 中性基準區 (${META.capeQuantiles.p50.toFixed(1)}x–${META.capeQuantiles.p75.toFixed(1)}x)`;
+    const neutralText = `中性基準區 (${META.capeQuantiles.p50.toFixed(1)}x–${META.capeQuantiles.p75.toFixed(1)}x)`;
     ctx.font = '700 10.5px "Noto Sans TC", "JetBrains Mono", sans-serif';
-    const ntw = ctx.measureText(neutralText).width + 12;
+    const ntw = ctx.measureText(neutralText).width + 22;
     const ntx = pad.left + plotW - ntw - 8;
     const nty = neutralMidY - 9;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     roundRect(ctx, ntx, nty, ntw, 18, 5);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+    ctx.strokeStyle = 'rgba(98, 125, 152, 0.55)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#334155';
-    ctx.textAlign = 'center';
-    ctx.fillText(neutralText, ntx + ntw / 2, neutralMidY + 3.5);
+    ctx.beginPath();
+    ctx.arc(ntx + 9, neutralMidY, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#627D98';
+    ctx.fill();
+    ctx.fillStyle = '#092435';
+    ctx.textAlign = 'left';
+    ctx.fillText(neutralText, ntx + 16, neutralMidY + 3.5);
 
     // Plot Historical Points (rolling latest 12 months highlighted as recent)
     scatterHitPoints = [];
@@ -541,24 +544,24 @@
       const py = toY(d.capeLag);
       const isRecent = idx >= recentStartIdx;
       ctx.beginPath();
-      ctx.arc(px, py, isRecent ? 4.2 : 3.1, 0, Math.PI * 2);
-      ctx.fillStyle = isRecent ? 'rgba(29, 78, 216, 0.88)' : 'rgba(100, 116, 139, 0.45)';
+      ctx.arc(px, py, isRecent ? 4.3 : 3.1, 0, Math.PI * 2);
+      ctx.fillStyle = isRecent ? 'rgba(0, 150, 214, 0.90)' : 'rgba(98, 125, 152, 0.48)';
       ctx.fill();
       if (isRecent) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
       scatterHitPoints.push({ x: px, y: py, data: d });
     });
 
-    // Plot Current Calculated Point (Glowing Crosshair + Marker)
+    // Plot Current Calculated Point (Glowing Crosshair + Orange Marker)
     const cx = Math.min(pad.left + plotW, Math.max(pad.left, toX(m.pe)));
     const cy = Math.min(pad.top + plotH, Math.max(pad.top, toY(m.cape)));
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(220, 38, 38, 0.35)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(245, 110, 15, 0.42)';
+    ctx.lineWidth = 1.1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(cx, pad.top);
@@ -570,20 +573,20 @@
 
     // Outer halo
     ctx.beginPath();
-    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.18)';
+    ctx.arc(cx, cy, 12.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(245, 110, 15, 0.22)';
     ctx.fill();
 
     // Core dot
     ctx.beginPath();
-    ctx.arc(cx, cy, 6.2, 0, Math.PI * 2);
-    ctx.fillStyle = '#dc2626';
+    ctx.arc(cx, cy, 6.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#F56E0F';
     ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Callout pill for current point
+    // Callout pill for current point (Navy + Gold border)
     const tagText = `當下 (${m.pe.toFixed(1)}x, ${m.cape.toFixed(1)}x)`;
     ctx.font = '700 11px "JetBrains Mono", "Noto Sans TC", sans-serif';
     const tw = ctx.measureText(tagText).width + 14;
@@ -592,16 +595,19 @@
     if (tx + tw > pad.left + plotW - 4) tx = pad.left + plotW - tw - 4;
     const ty = cy < pad.top + 34 ? cy + 16 : cy - 32;
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#092435';
     roundRect(ctx, tx, ty, tw, 22, 6);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#FFB954';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.fillText(tagText, tx + tw / 2, ty + 14.5);
 
     // Axis Titles
-    ctx.fillStyle = '#334155';
-    ctx.font = '600 11.5px "Noto Sans TC", sans-serif';
+    ctx.fillStyle = '#092435';
+    ctx.font = '700 11.5px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('傳統本益比 P/E (倍)', pad.left + plotW / 2, H - 8);
 
@@ -610,6 +616,30 @@
     ctx.rotate(-Math.PI / 2);
     ctx.fillText('無前視 10Y CAPE (倍)', 0, 0);
     ctx.restore();
+  }
+
+  function drawZoneLabel(ctx, x, y, dotColor, text, textColor, align) {
+    ctx.font = '700 11px "Noto Sans TC", sans-serif';
+    const r = 3.8;
+    const gap = 5;
+    if (align === 'right') {
+      const tw = ctx.measureText(text).width;
+      ctx.beginPath();
+      ctx.arc(x - tw - gap - r, y - 3.5, r, 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
+      ctx.fillStyle = textColor;
+      ctx.textAlign = 'right';
+      ctx.fillText(text, x, y);
+    } else {
+      ctx.beginPath();
+      ctx.arc(x + r, y - 3.5, r, 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
+      ctx.fillStyle = textColor;
+      ctx.textAlign = 'left';
+      ctx.fillText(text, x + r * 2 + gap, y);
+    }
   }
 
   function roundRect(ctx, x, y, w, h, r) {
@@ -702,38 +732,53 @@
 
     ctx.clearRect(0, 0, W, H);
 
-    // Neutral Baseline Zone shaded band (CAPE P50 ~ P75) on History Chart
+    // High-risk zone above CAPE P75 + Neutral Baseline Zone (CAPE P50 ~ P75)
     const hyP50 = toY(META.capeQuantiles.p50);
     const hyP75 = toY(META.capeQuantiles.p75);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.fillStyle = 'rgba(230, 57, 70, 0.055)';
+    ctx.fillRect(pad.left, pad.top, plotW, Math.max(0, hyP75 - pad.top));
+
+    ctx.fillStyle = 'rgba(98, 125, 152, 0.12)';
     ctx.fillRect(pad.left, hyP75, plotW, Math.max(0, hyP50 - hyP75));
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(98, 125, 152, 0.55)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(pad.left, hyP50);
     ctx.lineTo(pad.left + plotW, hyP50);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(230, 57, 70, 0.78)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([7, 3, 2, 3]);
+    ctx.beginPath();
     ctx.moveTo(pad.left, hyP75);
     ctx.lineTo(pad.left + plotW, hyP75);
     ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = '#475569';
+    const histNeutralText = `中性基準區 (${META.capeQuantiles.p50.toFixed(1)}x–${META.capeQuantiles.p75.toFixed(1)}x)`;
     ctx.font = '600 10.5px "Noto Sans TC", "JetBrains Mono", sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(
-      `⚪ 中性基準區 (${META.capeQuantiles.p50.toFixed(1)}x–${META.capeQuantiles.p75.toFixed(1)}x)`,
-      pad.left + plotW - 6,
-      (hyP50 + hyP75) / 2 + 3.5
-    );
+    const hntw = ctx.measureText(histNeutralText).width + 12;
+    const hntx = pad.left + 8;
+    const hnty = (hyP50 + hyP75) / 2 - 9;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    roundRect(ctx, hntx, hnty, hntw, 18, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(98, 125, 152, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#334E68';
+    ctx.textAlign = 'left';
+    ctx.fillText(histNeutralText, hntx + 6, (hyP50 + hyP75) / 2 + 3.5);
 
     // Left Y grid (P/E & CAPE)
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
     ctx.font = '11px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#627D98';
     for (let y = 10; y <= yMax; y += 10) {
       const py = toY(y);
       ctx.beginPath();
@@ -745,7 +790,7 @@
     }
 
     // Right Y axis labels (TAIEX Index)
-    ctx.fillStyle = '#b45309';
+    ctx.fillStyle = '#092435';
     ctx.font = '10.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     const pStep = pMax > 60000 ? 20000 : 10000;
@@ -755,7 +800,7 @@
     }
 
     // X year labels
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#627D98';
     ctx.font = '11px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     for (let i = 0; i < n; i++) {
@@ -777,25 +822,27 @@
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     });
-    ctx.strokeStyle = 'rgba(217, 119, 6, 0.85)';
+    ctx.strokeStyle = 'rgba(9, 36, 53, 0.86)';
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    // Soft area fill under TAIEX
+    // Soft sky-blue area fill under TAIEX (matching Slide 7 image5.png)
     ctx.lineTo(toX(n - 1), pad.top + plotH);
     ctx.lineTo(toX(0), pad.top + plotH);
     ctx.closePath();
     const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
-    grad.addColorStop(0, 'rgba(217, 119, 6, 0.14)');
-    grad.addColorStop(1, 'rgba(217, 119, 6, 0.01)');
+    grad.addColorStop(0, 'rgba(0, 150, 214, 0.12)');
+    grad.addColorStop(1, 'rgba(0, 150, 214, 0.01)');
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.restore();
 
-    // P/E Line (Left Y-Axis)
+    // P/E Line (Left Y-Axis, dashed Cerulean Blue)
+    ctx.save();
     ctx.beginPath();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#0096D6';
+    ctx.lineWidth = 1.9;
+    ctx.setLineDash([6, 4]);
     SERIES.forEach((d, i) => {
       const px = toX(i);
       const py = toY(d.pe);
@@ -803,11 +850,13 @@
       else ctx.lineTo(px, py);
     });
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
 
-    // CAPE Line
+    // CAPE Line (Left Y-Axis, solid Vivid Tangerine Orange)
     ctx.beginPath();
-    ctx.strokeStyle = '#1d4ed8';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#F56E0F';
+    ctx.lineWidth = 2.5;
     SERIES.forEach((d, i) => {
       const px = toX(i);
       const py = toY(d.capeLag);
@@ -816,11 +865,11 @@
     });
     ctx.stroke();
 
-    // Current CAPE horizontal dashed reference line
+    // Current CAPE horizontal dashed reference line + crisp Navy pill tag
     const yNow = toY(m.cape);
     if (yNow >= pad.top && yNow <= pad.top + plotH) {
       ctx.save();
-      ctx.strokeStyle = '#dc2626';
+      ctx.strokeStyle = '#E63946';
       ctx.lineWidth = 1.4;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
@@ -829,10 +878,19 @@
       ctx.stroke();
       ctx.restore();
 
-      ctx.fillStyle = '#dc2626';
-      ctx.font = '700 10.5px "JetBrains Mono", sans-serif';
+      const nowTag = `試算 CAPE ${m.cape.toFixed(1)}x`;
+      ctx.font = '700 10.5px "JetBrains Mono", "Noto Sans TC", sans-serif';
+      const ntagW = ctx.measureText(nowTag).width + 12;
+      const ntagY = Math.max(pad.top + 4, yNow - 22);
+      ctx.fillStyle = '#092435';
+      roundRect(ctx, pad.left + 6, ntagY, ntagW, 18, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#E63946';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'left';
-      ctx.fillText(`試算 CAPE ${m.cape.toFixed(1)}x`, pad.left + 6, Math.max(pad.top + 12, yNow - 5));
+      ctx.fillText(nowTag, pad.left + 12, ntagY + 12.5);
     }
   }
 

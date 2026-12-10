@@ -7,8 +7,8 @@
 //   2. Yahoo Finance (^TWII, cloud-friendly intraday backup)
 //   3. TWSE OpenAPI FMTQIK (official closing fallback)
 
-const DEFAULT_REPORT_MONTH = '2026-10';
-const DEFAULT_REPORT_EPS = 1914.74;
+const DEFAULT_REPORT_MONTH = '2026-11';
+const DEFAULT_REPORT_EPS = 2040.62; // Official TWSE 2026-11 index02 monthly report (40873.67 / 20.03)
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; TAIEX-CAPE-Calculator/3.0)',

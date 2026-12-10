@@ -4,8 +4,8 @@
 //    -> Estimates current P/E consistently via latest official TWSE monthly report EPS
 // 2. Latest official monthly CPI & base year from Taiwan DGBAS (data.gov.tw dataset 6019)
 
-const LATEST_REPORT_MONTH = '2026-10';
-const LATEST_REPORT_EPS = 1914.74; // Official TWSE monthly report implied TTM EPS (47715.27 / 24.92)
+const LATEST_REPORT_MONTH = '2026-11';
+const LATEST_REPORT_EPS = 2040.62; // Official TWSE 2026-11 index02 monthly report (40873.67 / 20.03)
 const FALLBACK_CPI = 112.9;
 const FALLBACK_CPI_MONTH = '2026-10';
 const DGBAS_META_URL = 'https://data.gov.tw/api/v2/rest/dataset/6019';
