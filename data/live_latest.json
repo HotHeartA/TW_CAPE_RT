@@ -1,15 +1,15 @@
 {
   "source": "twse_dgbas_live",
-  "sourceLabel": "證交所 2026-12-21｜主計總處CPI 2026-11",
-  "date": "2026-12-21",
-  "taiex": 39520.69,
-  "change": "1083.31",
-  "pe": 19.37,
+  "sourceLabel": "證交所 2026-12-22｜主計總處CPI 2026-11",
+  "date": "2026-12-22",
+  "taiex": 38667.49,
+  "change": "-853.20",
+  "pe": 18.95,
   "peSource": "monthly_report_scaled",
   "peReportMonth": "2026-11",
   "peReportEps": 2040.62,
   "cpi": 112.95,
   "cpiMonth": "2026-11",
   "cpiBaseLabel": "指數基期：民國110年=100",
-  "updatedAt": "2026-12-22T23:12:34+08:00"
+  "updatedAt": "2026-12-23T23:01:51+08:00"
 }
